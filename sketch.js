@@ -2,6 +2,8 @@
 // type letters/digits/spaces to grow the tree
 // . = left+straight, - = right+straight, | = all three
 // BFS queue: expands one tip per symbol (dot/dash/bar) (left→right)
+// A second text is encoded into branch curvature, one symbol per branch in
+// growth order: . = curved left, - = curved right, | = straight
 
 let branchAngle = 40;
 let lenDecay = 0.7;
@@ -31,6 +33,10 @@ let camTargetPanX = 0;
 let camTargetPanY = 0;
 let savePNGButton, saveSVGButton;
 let aboutButton;
+let curveInput;
+let curveStatus;
+let curveSymbols = [];
+let curvature = 0.15;
 
 let MIN_LEN = 12.0;
 let MIN_W = 0.6;
@@ -81,8 +87,8 @@ function setup() {
     textInput = createElement('textarea', '');
     textInput.parent(treePanel);
     textInput.attribute('rows', '1');
-    textInput.attribute('placeholder', 'Type…');
-    textInput.attribute('aria-label', 'Text encoded by the tree');
+    textInput.attribute('placeholder', 'Branching text…');
+    textInput.attribute('aria-label', 'Text encoded by the tree branching');
     textInput.style('font-size', '18px');
     textInput.style('width', '100%');
     inputMessage = createDiv('').parent(canvasWrap).class('input-message');
@@ -101,6 +107,31 @@ function setup() {
         );
         resizeTextInput();
     });
+
+    curveInput = createElement('textarea', '');
+    curveInput.parent(treePanel);
+    curveInput.attribute('rows', '1');
+    curveInput.attribute('placeholder', 'Curvature text…');
+    curveInput.attribute('aria-label', 'Text encoded by the branch curvature');
+    curveInput.style('font-size', '18px');
+    curveInput.style('width', '100%');
+    curveStatus = createDiv('').parent(treePanel).class('curve-status');
+    curveInput.input(() => {
+        const inputElement = curveInput.elt;
+        const selectionStart = inputElement.selectionStart;
+        const selectionEnd = inputElement.selectionEnd;
+        const text = sanitizeText(curveInput.value());
+        curveInput.value(text);
+        inputElement.setSelectionRange(
+            Math.min(selectionStart, text.length),
+            Math.min(selectionEnd, text.length)
+        );
+        curveSymbols = curvatureSymbols(text);
+        updateCurveStatus();
+        updateCamera();
+        resizeTextInput();
+    });
+
     textInput.elt.focus({ preventScroll: true });
     resizeTextInput();
 
@@ -111,7 +142,7 @@ function setup() {
         if (event.ctrlKey || event.metaKey || event.altKey) return;
         if (event.key.length !== 1 && event.key !== 'Backspace') return;
         const active = document.activeElement;
-        if (active === textInput.elt || active?.classList.contains('parameter-number')) return;
+        if (active?.tagName === 'TEXTAREA' || active?.classList.contains('parameter-number')) return;
         textInput.elt.focus({ preventScroll: true });
     });
 
@@ -273,6 +304,10 @@ function makeControls() {
 
     makeControl('Min width (relative)', 0, 1, 0.001, MIN_W / initialBranch.w,
         v => MIN_W = v * initialBranch.w).parent(controls);
+
+    // Curvature only affects drawing, so it applies to the whole tree at once.
+    makeControl('Curvature', 0, 0.5, 0.01, curvature,
+        v => { curvature = v; updateCamera(); }).parent(controls);
 }
 
 
@@ -300,16 +335,83 @@ function draw() {
     resizeTextInput();
   }
 
+  updateCurveStatus();
+
   // 2. draw tree with camera
   beginCamera();
-
-  stroke(0);
-  for (const s of segments) {
-    strokeWeight(s.w);
-    line(s.x1, s.y1, s.x2, s.y2);
-  }
-
+  drawSegments();
   endCamera();
+}
+
+function drawSegments() {
+  stroke(0);
+  noFill();
+  segments.forEach((s, i) => {
+    strokeWeight(s.w);
+    const curve = segmentCurve(s, i);
+    if (curve) {
+      bezier(s.x1, s.y1, curve.cx1, curve.cy1, curve.cx2, curve.cy2, s.x2, s.y2);
+    } else {
+      line(s.x1, s.y1, s.x2, s.y2);
+    }
+  });
+}
+
+// The trunk stays straight; branch i carries curvature symbol i - 1.
+// Returns cubic control points and the arc's apex, or null for a straight branch.
+function segmentCurve(s, i) {
+  const symbol = curveSymbols[i - 1];
+  if (i === 0 || curvature === 0 || (symbol !== '.' && symbol !== '-')) return null;
+
+  const dx = s.x2 - s.x1;
+  const dy = s.y2 - s.y1;
+  const len = Math.hypot(dx, dy);
+  if (len === 0) return null;
+
+  // Left normal relative to the growth direction (y axis points down).
+  const sign = symbol === '.' ? 1 : -1;
+  const sagitta = sign * curvature * len;
+  const nx = dy / len;
+  const ny = -dx / len;
+  const midX = (s.x1 + s.x2) / 2;
+  const midY = (s.y1 + s.y2) / 2;
+
+  // Quadratic curve through the apex, expressed as a cubic for bezier().
+  const qx = midX + nx * 2 * sagitta;
+  const qy = midY + ny * 2 * sagitta;
+  return {
+    cx1: s.x1 + (qx - s.x1) * 2 / 3,
+    cy1: s.y1 + (qy - s.y1) * 2 / 3,
+    cx2: s.x2 + (qx - s.x2) * 2 / 3,
+    cy2: s.y2 + (qy - s.y2) * 2 / 3,
+    ax: midX + nx * sagitta,
+    ay: midY + ny * sagitta
+  };
+}
+
+function sanitizeText(value) {
+  return [...value.toUpperCase()].filter(ch => ch === ' ' || MORSE[ch]).join('');
+}
+
+// Same Morse layout as the branching: each letter ends with a bar and each
+// space adds one.
+function curvatureSymbols(text) {
+  const symbols = [];
+  for (const ch of text) {
+    if (ch === ' ') symbols.push('|');
+    else symbols.push(...MORSE[ch], '|');
+  }
+  return symbols;
+}
+
+function updateCurveStatus() {
+  if (!curveStatus) return;
+  const branches = segments.length - 1;
+  const missing = curveSymbols.length - branches;
+  const message = !curveSymbols.length ? '' :
+      missing > 0 ? `Curvature text needs ${missing} more branches.` :
+      `Curvature uses ${curveSymbols.length} of ${branches} branches.`;
+  if (curveStatus.html() !== message) curveStatus.html(message);
 }
 
 
@@ -328,12 +430,15 @@ function updateCamera() {
   let minX = Infinity, minY = Infinity;
   let maxX = -Infinity, maxY = -Infinity;
 
-  for (const s of segments) {
-    minX = min(minX, s.x1, s.x2);
-    minY = min(minY, s.y1, s.y2);
-    maxX = max(maxX, s.x1, s.x2);
-    maxY = max(maxY, s.y1, s.y2);
-  }
+  segments.forEach((s, i) => {
+    const curve = segmentCurve(s, i);
+    const xs = curve ? [s.x1, s.x2, curve.ax] : [s.x1, s.x2];
+    const ys = curve ? [s.y1, s.y2, curve.ay] : [s.y1, s.y2];
+    minX = min(minX, ...xs);
+    minY = min(minY, ...ys);
+    maxX = max(maxX, ...xs);
+    maxY = max(maxY, ...ys);
+  });
 
   const w = maxX - minX;
   const h = maxY - minY;
@@ -525,28 +630,38 @@ function handleChar(ch) {
 
 function resizeTextInput() {
     if (!textInput) return;
-    textInput.elt.style.height = 'auto';
-    textInput.elt.style.height = `${textInput.elt.scrollHeight}px`;
+    for (const field of [textInput, curveInput]) {
+        if (!field) continue;
+        field.elt.style.height = 'auto';
+        field.elt.style.height = `${field.elt.scrollHeight}px`;
+    }
     resizeCanvasToFitDesktop();
 }
 
 function resizeCanvasToFitDesktop() {
     if (!canvas || !treePanel || !textInput) return;
+    const textFields = [textInput, curveInput].filter(Boolean);
     if (window.innerWidth <= 700) {
-        textInput.elt.style.width = '100%';
+        for (const field of textFields) field.elt.style.width = '100%';
         return;
     }
 
+    // Leave room for everything below the canvas (fields, status, flex gaps).
+    const canvasWrap = canvas.elt.parentElement;
+    let belowHeight = 0;
+    for (const el of treePanel.elt.children) {
+        if (el !== canvasWrap) belowHeight += el.getBoundingClientRect().height + 8;
+    }
+
     const availableWidth = treePanel.elt.clientWidth;
-    const textHeight = textInput.elt.getBoundingClientRect().height;
-    const verticalSpace = window.innerHeight - 24 - textHeight - 8;
+    const verticalSpace = window.innerHeight - 24 - belowHeight;
     const fittedWidth = Math.floor(Math.min(availableWidth, verticalSpace * 7 / 5));
     if (fittedWidth < 1) return;
 
     const fittedHeight = Math.floor(fittedWidth * 5 / 7);
     canvas.elt.style.width = `${fittedWidth}px`;
     canvas.elt.style.height = `${fittedHeight}px`;
-    textInput.elt.style.width = `${fittedWidth}px`;
+    for (const field of textFields) field.elt.style.width = `${fittedWidth}px`;
     if (width !== fittedWidth || height !== fittedHeight) {
         resizeCanvas(fittedWidth, fittedHeight);
         resizeEmptyDesktopTrunk();
@@ -713,11 +828,7 @@ function saveAsSVG() {
 
   // draw the tree world exactly like on canvas
   beginCamera();  // reuse your camera transform
-  stroke(0);
-  for (const s of segments) {
-    strokeWeight(s.w);
-    line(s.x1, s.y1, s.x2, s.y2);
-  }
+  drawSegments();
   endCamera();
 
   // finish and save

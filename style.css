@@ -231,3 +231,12 @@ input[type="number"]::-webkit-outer-spin-button {
 .input-message:empty {
   display: none;
 }
+
+.curve-status {
+  color: #666;
+  font-size: 0.9rem;
+}
+
+.curve-status:empty {
+  display: none;
+}
