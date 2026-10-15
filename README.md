@@ -17,11 +17,13 @@ For example, the provided `drawing.png` encodes the sentence:
 - **Dynamic Tree Growth:** Type letters or digits and watch the tree grow in real time.
 - **Text editing:** Edit or delete characters anywhere in the text field. Backspace also undoes the last character when the canvas has focus.
 - **Morse Encoding:** Each character is translated into Morse code (`.` = left+straight, `-` = right+straight, `|` = all three branches).
+- **Double Encoding:** A second text can be encoded into the curvature of the branches, independently of the first one (see [Curvature Encoding](#curvature-encoding)).
 - **Adjustable Parameters:**
   - Branching angle
   - Length decay
   - Width decay
   - Minimum branch length and width
+  - Branch curvature
 - **Adjustable controls:** Use sliders or number fields. Decimal fields accept either a dot or comma, and out-of-range values are clamped to the allowed limits.
 - **Responsive layout:** On phones, the tree and text field appear above the save and parameter controls. The canvas keeps its proportions and fits the screen width.
 - **Adaptive view:** The tree scales to fit while keeping its trunk centered and near the bottom of the canvas.
@@ -32,10 +34,11 @@ For example, the provided `drawing.png` encodes the sentence:
 ## How to Use
 
 1. Open `index.html` in a web browser or visit [the hosted app](https://pranislav.github.io/morse_tree).
-2. Type letters, digits, and spaces in the text field. Spaces add a bar (`|`) to the tree.
+2. Type letters, digits, and spaces in the branching text field. Spaces add a bar (`|`) to the tree. Typing anywhere outside a text field also goes to this field.
 3. Edit the text directly; deleting a character rebuilds the tree from the remaining text.
-4. Adjust the tree using the sliders or number fields.
-5. Select **Save PNG** or **Save SVG** to export the tree.
+4. Optionally type a second text into the curvature text field.
+5. Adjust the tree using the sliders or number fields.
+6. Select **Save PNG** or **Save SVG** to export the tree.
 
 ---
 
@@ -48,6 +51,19 @@ For example, the provided `drawing.png` encodes the sentence:
 | Width decay | 0–2 | Multiplier applied to each new branch width | 0.8 |
 | Minimum length | 0–1 | Minimum branch length as a fraction of the trunk length | 0.1 |
 | Minimum width | 0–1 | Minimum branch width as a fraction of the trunk width | 0.1 |
+| Curvature | 0–0.5 | How far a curved branch bows out, as a fraction of its length (applies to the whole tree) | 0.15 |
+
+---
+
+## Curvature Encoding
+
+The second text is translated into Morse code the same way as the first one: each letter ends with a bar (`|`) and each space adds one. Its symbols are then assigned to the branches in the order they grew (level by level, left to right), skipping the trunk:
+
+- `.` = branch curved to the left
+- `-` = branch curved to the right
+- `|` = straight branch
+
+Curvature does not change where branches start or end, so the two texts are encoded independently. The tree needs at least as many branches as the second text has symbols; the status line below the text fields shows how many are used or still missing.
 
 ---
 
