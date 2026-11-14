@@ -63,6 +63,13 @@ main, #defaultCanvas0 {
   grid-area: label;
 }
 
+.regrow-row label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+}
+
 .control-slider {
   grid-area: slider;
   min-width: 0;

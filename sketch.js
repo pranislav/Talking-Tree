@@ -3,7 +3,10 @@
 // . = left+straight, - = right+straight, | = all three
 // BFS queue: expands one tip per symbol (dot/dash/bar) (left→right)
 // A second text is encoded into branch curvature, one symbol per branch in
-// growth order: . = curved left, - = curved right, | = straight
+// growth order: . = bends left, - = bends right, | = straight.
+// A bent branch is a circular arc; its children continue from the arc's end
+// tangent, so curvature changes the geometry and the tree is regrown
+// ("rebranched") whenever the curvature text or amount changes.
 
 let branchAngle = 40;
 let lenDecay = 0.7;
@@ -36,13 +39,22 @@ let aboutButton;
 let curveInput;
 let curveStatus;
 let curveSymbols = [];
-let curvature = 0.15;
+let curveText = "";
+let curvature = 0.05;
+let grid;
+let regrowOnChange = false;
+let regrowCheckbox;
 
 let MIN_LEN = 12.0;
 let MIN_W = 0.6;
 const MIN_CLEARANCE = 2.0;
 const VIEW_MARGIN = 40;
 const ZOOM_SMOOTH = 0.08;
+const DEG = Math.PI / 180;
+const ARC_PIECE_DEG = 10;      // max turn of one collision polyline piece
+const MIN_ARC_PIECES = 4;
+const GRID_CELL = 20;          // spatial hash cell size (world px)
+const GRID_MAX_CELLS = 64;     // pieces covering more cells go to a flat list
 
 
 const MORSE = {
@@ -120,15 +132,19 @@ function setup() {
         const inputElement = curveInput.elt;
         const selectionStart = inputElement.selectionStart;
         const selectionEnd = inputElement.selectionEnd;
-        const text = sanitizeText(curveInput.value());
+        let text = sanitizeText(curveInput.value());
+        if (applyCurvature(curvatureSymbols(text), curvature)) {
+            curveText = text;
+        } else {
+            showMessage('The curvature text cannot be changed this way: the branching text would no longer fit.');
+            text = curveText;
+        }
         curveInput.value(text);
         inputElement.setSelectionRange(
             Math.min(selectionStart, text.length),
             Math.min(selectionEnd, text.length)
         );
-        curveSymbols = curvatureSymbols(text);
         updateCurveStatus();
-        updateCamera();
         resizeTextInput();
     });
 
@@ -171,18 +187,11 @@ function setup() {
 
 
 function resetTree() {
-    initialBranch = {
-        x1: width / 2,
-        y1: height,
-        x2: width / 2,
-        y2: height - 120,
-        angle: -90,
-        len: 120,
-        w: 6,
-        parent: null
-    };
+    initialBranch = makeSegment(width / 2, height, -90, 120, 6, 0, null, 0);
     tipQueue = [initialBranch];
     segments = [initialBranch];
+    resetGrid();
+    gridInsert(initialBranch);
     symbolQueue = [];
     typedText = "";
     characterSettings = [];
@@ -253,9 +262,18 @@ function makeControl(label, min, max, step, value, onChange) {
     input.attribute('inputmode', 'decimal');
     onChange(initialValue);
 
+    // onChange may return a different number to reject the value.
+    function commit(v) {
+        const accepted = onChange(v);
+        if (typeof accepted === 'number' && accepted !== v) {
+            slider.value(accepted);
+            input.value(accepted);
+        }
+    }
+
     slider.input(() => {
         input.value(slider.value());
-        onChange(Number(slider.value()));
+        commit(Number(slider.value()));
     });
 
     function updateFromInput(finalize = false) {
@@ -264,7 +282,7 @@ function makeControl(label, min, max, step, value, onChange) {
             if (!finalize) return;
             input.value(min);
             slider.value(min);
-            onChange(min);
+            commit(min);
             return;
         }
 
@@ -273,10 +291,10 @@ function makeControl(label, min, max, step, value, onChange) {
         const entered = Number(raw.replace(',', '.'));
         const v = constrain(Number.isFinite(entered) ? entered : min, min, max);
         slider.value(v);
-        onChange(v);
         if (finalize || !Number.isFinite(entered) || entered < min || entered > max) {
             input.value(v);
         }
+        commit(v);
     }
 
     input.input(() => updateFromInput());
@@ -290,24 +308,38 @@ function makeControl(label, min, max, step, value, onChange) {
 }
 
 function makeControls() {
-    makeControl('Branch angle (°)', 0, 180, 1, branchAngle,
-        v => branchAngle = v).parent(controls);
+    // Each character remembers the parameters it was typed with. With
+    // "Regrow on change" on, a parameter change is applied to every character
+    // and the whole tree regrows; otherwise it only affects new characters.
+    const regrowRow = createDiv().class('regrow-row').parent(controls);
+    regrowCheckbox = createCheckbox(' Regrow whole tree on parameter change', false).parent(regrowRow);
+    regrowCheckbox.changed(() => { regrowOnChange = regrowCheckbox.checked(); });
 
-    makeControl('Length decay', 0, 2, 0.01, lenDecay,
-        v => lenDecay = v).parent(controls);
+    // `toSlider` converts the stored parameter back to slider units.
+    const param = (label, min, max, step, key, toSlider, fromSlider) =>
+        makeControl(label, min, max, step, toSlider(captureParameters()[key]),
+            v => {
+                const wanted = fromSlider(v);
+                const result = applyParameter(key, wanted);
+                return result === wanted ? v : toSlider(result);
+            }).parent(controls);
+    const same = v => v;
 
-    makeControl('Width decay', 0, 2, 0.01, thicknessDecay,
-        v => thicknessDecay = v).parent(controls);
+    param('Branch angle (°)', 0, 180, 1, 'branchAngle', same, same);
+    param('Length decay', 0, 2, 0.01, 'lenDecay', same, same);
+    param('Width decay', 0, 2, 0.01, 'thicknessDecay', same, same);
+    param('Min length (relative)', 0, 1, 0.0001, 'minLength',
+        v => v / initialBranch.len, v => v * initialBranch.len);
+    param('Min width (relative)', 0, 1, 0.001, 'minWidth',
+        v => v / initialBranch.w, v => v * initialBranch.w);
 
-    makeControl('Min length (relative)', 0, 1, 0.0001, MIN_LEN / initialBranch.len,
-        v => MIN_LEN = v * initialBranch.len).parent(controls);
-
-    makeControl('Min width (relative)', 0, 1, 0.001, MIN_W / initialBranch.w,
-        v => MIN_W = v * initialBranch.w).parent(controls);
-
-    // Curvature only affects drawing, so it applies to the whole tree at once.
-    makeControl('Curvature', 0, 0.5, 0.01, curvature,
-        v => { curvature = v; updateCamera(); }).parent(controls);
+    // Curvature applies to the whole tree at once, so changing it regrows the
+    // tree; a value that would make the branching text not fit is rejected.
+    makeControl('Curvature', 0, 0.5, 0.01, curvature, v => {
+        if (applyCurvature(curveSymbols, v)) return v;
+        showMessage('This curvature would make the branching text no longer fit.');
+        return curvature;
+    }).parent(controls);
 }
 
 
@@ -346,47 +378,110 @@ function draw() {
 function drawSegments() {
   stroke(0);
   noFill();
-  segments.forEach((s, i) => {
+  for (const s of segments) {
     strokeWeight(s.w);
-    const curve = segmentCurve(s, i);
-    if (curve) {
-      bezier(s.x1, s.y1, curve.cx1, curve.cy1, curve.cx2, curve.cy2, s.x2, s.y2);
+    if (s.ctrl) {
+      bezier(s.x1, s.y1, s.ctrl[0], s.ctrl[1], s.ctrl[2], s.ctrl[3], s.x2, s.y2);
     } else {
       line(s.x1, s.y1, s.x2, s.y2);
     }
-  });
+  }
 }
 
-// The trunk stays straight; branch i carries curvature symbol i - 1.
-// Returns cubic control points and the arc's apex, or null for a straight branch.
-function segmentCurve(s, i) {
-  const symbol = curveSymbols[i - 1];
-  if (i === 0 || curvature === 0 || (symbol !== '.' && symbol !== '-')) return null;
+// Signed turn (degrees) of the branch with this growth index. The trunk stays
+// straight; branch i carries curvature symbol i - 1. The curvature parameter
+// is the arc's sagitta relative to its chord, so the turn is 4·atan(2·c).
+function curveTurn(index) {
+  if (index === 0 || curvature === 0) return 0;
+  const symbol = curveSymbols[index - 1];
+  const turn = 4 * Math.atan(2 * curvature) / DEG;
+  return symbol === '.' ? -turn : symbol === '-' ? turn : 0;
+}
 
-  const dx = s.x2 - s.x1;
-  const dy = s.y2 - s.y1;
-  const len = Math.hypot(dx, dy);
-  if (len === 0) return null;
+// A branch starts at (x, y) heading `angle` and turns by `turn` degrees along
+// a circular arc whose chord is `len`. Children continue from `endAngle`.
+// `pts` is a flat polyline [x0, y0, x1, y1, ...] used for clash checks/bounds;
+// `ctrl` holds cubic Bézier control points for drawing a curved branch.
+function makeSegment(x, y, angle, len, w, turn, parent, index) {
+  const seg = { x1: x, y1: y, angle, endAngle: angle + turn, turn, len, w, parent, index, ctrl: null };
+  const a0 = angle * DEG;
+  if (turn === 0) {
+    seg.x2 = x + Math.cos(a0) * len;
+    seg.y2 = y + Math.sin(a0) * len;
+    seg.pts = [x, y, seg.x2, seg.y2];
+    return seg;
+  }
 
-  // Left normal relative to the growth direction (y axis points down).
-  const sign = symbol === '.' ? 1 : -1;
-  const sagitta = sign * curvature * len;
-  const nx = dy / len;
-  const ny = -dx / len;
-  const midX = (s.x1 + s.x2) / 2;
-  const midY = (s.y1 + s.y2) / 2;
+  const phi = turn * DEG;
+  const absPhi = Math.abs(phi);
+  const r = len / (2 * Math.sin(absPhi / 2));
+  const n = Math.max(MIN_ARC_PIECES, Math.ceil(Math.abs(turn) / ARC_PIECE_DEG));
+  const pts = [x, y];
+  for (let k = 1; k <= n; k++) {
+    const t = k / n;
+    const chord = 2 * r * Math.sin(absPhi * t / 2);
+    const dir = a0 + phi * t / 2;
+    pts.push(x + chord * Math.cos(dir), y + chord * Math.sin(dir));
+  }
+  seg.pts = pts;
+  seg.x2 = pts[2 * n];
+  seg.y2 = pts[2 * n + 1];
 
-  // Quadratic curve through the apex, expressed as a cubic for bezier().
-  const qx = midX + nx * 2 * sagitta;
-  const qy = midY + ny * 2 * sagitta;
-  return {
-    cx1: s.x1 + (qx - s.x1) * 2 / 3,
-    cy1: s.y1 + (qy - s.y1) * 2 / 3,
-    cx2: s.x2 + (qx - s.x2) * 2 / 3,
-    cy2: s.y2 + (qy - s.y2) * 2 / 3,
-    ax: midX + nx * sagitta,
-    ay: midY + ny * sagitta
-  };
+  const a1 = a0 + phi;
+  const k = 4 / 3 * Math.tan(absPhi / 4) * r;
+  seg.ctrl = [
+    x + k * Math.cos(a0), y + k * Math.sin(a0),
+    seg.x2 - k * Math.cos(a1), seg.y2 - k * Math.sin(a1)
+  ];
+  return seg;
+}
+
+// Regrow the tree with new curvature symbols/amount. If the branching text no
+// longer fits, restore the previous curvature and return false.
+function applyCurvature(symbols, value) {
+  if (symbols.join('') === curveSymbols.join('') && value === curvature) {
+    curveSymbols = symbols;
+    return true;
+  }
+  const previousSymbols = curveSymbols;
+  const previousValue = curvature;
+  curveSymbols = symbols;
+  curvature = value;
+  rebuildTree(typedText, characterSettings);
+  if (symbolQueue.length === 0) {
+    showMessage('');
+    return true;
+  }
+  curveSymbols = previousSymbols;
+  curvature = previousValue;
+  rebuildTree(typedText, characterSettings);
+  return false;
+}
+
+// Set one growth parameter (captureParameters() key) and return the value in
+// effect afterwards. With regrowing on, every character gets the new value and
+// the tree regrows; if the branching text would no longer fit, the old value
+// is kept.
+function applyParameter(key, value) {
+  const previous = captureParameters();
+  if (previous[key] === value) return value;
+  applyParameters({ ...previous, [key]: value });
+  if (!regrowOnChange || !typedText) return value;
+
+  const previousSettings = characterSettings;
+  rebuildTree(typedText, previousSettings.map(p => ({ ...p, [key]: value })));
+  if (symbolQueue.length === 0) {
+    showMessage('');
+    return value;
+  }
+  applyParameters(previous);
+  rebuildTree(typedText, previousSettings);
+  showMessage('This value would make the branching text no longer fit.');
+  return previous[key];
+}
+
+function showMessage(text) {
+  if (inputMessage) inputMessage.html(text);
 }
 
 function sanitizeText(value) {
@@ -430,15 +525,15 @@ function updateCamera() {
   let minX = Infinity, minY = Infinity;
   let maxX = -Infinity, maxY = -Infinity;
 
-  segments.forEach((s, i) => {
-    const curve = segmentCurve(s, i);
-    const xs = curve ? [s.x1, s.x2, curve.ax] : [s.x1, s.x2];
-    const ys = curve ? [s.y1, s.y2, curve.ay] : [s.y1, s.y2];
-    minX = min(minX, ...xs);
-    minY = min(minY, ...ys);
-    maxX = max(maxX, ...xs);
-    maxY = max(maxY, ...ys);
-  });
+  for (const s of segments) {
+    const p = s.pts;
+    for (let k = 0; k < p.length; k += 2) {
+      if (p[k] < minX) minX = p[k];
+      if (p[k] > maxX) maxX = p[k];
+      if (p[k + 1] < minY) minY = p[k + 1];
+      if (p[k + 1] > maxY) maxY = p[k + 1];
+    }
+  }
 
   const w = maxX - minX;
   const h = maxY - minY;
@@ -488,8 +583,11 @@ function expandNextTip(symbol) {
     const children = encodeChildren(symbol, b);
 
     // --- PROXIMITY CHECK (atomic) ---
-    for (const c of children) {
-        if (segmentTooClose(c)) {
+    for (let k = 0; k < children.length; k++) {
+        const c = children[k];
+        let clash = segmentTooClose(c);
+        for (let j = 0; j < k && !clash; j++) clash = siblingsTooClose(c, children[j]);
+        if (clash) {
             // parent dies, retry symbol on next tip
             symbolQueue.unshift(queueItem);
             return;
@@ -498,60 +596,154 @@ function expandNextTip(symbol) {
 
     for (const c of children) {
         segments.push(c);
+        gridInsert(c);
         tipQueue.push(c);
     }
 }
 
-function makeChild(angle, parent) {
+function makeChild(angle, parent, index) {
     const newLen = max(parent.len * lenDecay, MIN_LEN);
     const newW = max(parent.w * thicknessDecay, MIN_W);
-    return {
-        x1: parent.x2,
-        y1: parent.y2,
-        x2: parent.x2 + cos(angle) * newLen,
-        y2: parent.y2 + sin(angle) * newLen,
-        angle,
-        len: newLen,
-        w: newW,
-        parent: parent
-    };
+    return makeSegment(parent.x2, parent.y2, angle, newLen, newW, curveTurn(index), parent, index);
 }
 
+// Children branch around the parent's end tangent, so bent branches continue
+// smoothly. Growth indices (for curvature symbols) follow segments order.
 function encodeChildren(symbol, parent) {
-    const children = [];
-    if (symbol === '.') {
-        children.push(makeChild(parent.angle - branchAngle, parent));
-        children.push(makeChild(parent.angle, parent));
-    } else if (symbol === '-') {
-        children.push(makeChild(parent.angle, parent));
-        children.push(makeChild(parent.angle + branchAngle, parent));
-    } else if (symbol === '|') {
-        children.push(makeChild(parent.angle - branchAngle, parent));
-        children.push(makeChild(parent.angle, parent));
-        children.push(makeChild(parent.angle + branchAngle, parent));
-    } else {
-        children.push(makeChild(parent.angle, parent));
-    }
-    return children;
+    const base = parent.endAngle;
+    const angles = symbol === '.' ? [base - branchAngle, base] :
+        symbol === '-' ? [base, base + branchAngle] :
+        symbol === '|' ? [base - branchAngle, base, base + branchAngle] : [base];
+    return angles.map((a, k) => makeChild(a, parent, segments.length + k));
 }
 
 
-function segmentTooClose(c, clearance = MIN_CLEARANCE) {
+// --- Clash detection ---
+// Every branch is stored as polyline pieces in a uniform spatial hash, so a
+// new branch is only compared with pieces in nearby cells instead of with the
+// whole tree. Pieces whose box spans many cells (very long branches) are kept
+// in a flat list that every query also scans.
 
-    for (const s of segments) {
-        // skip parent
-        if (s === c.parent) continue;
+function resetGrid() {
+    grid = { cells: new Map(), big: [], maxW: 0, stamp: 0 };
+}
 
-        const d = segmentSegmentDistance(
-            c.x1, c.y1, c.x2, c.y2,
-            s.x1, s.y1, s.x2, s.y2
-        );
+function cellKey(cx, cy) {
+    return cx * 1048576 + cy;
+}
 
-        const margin = clearance + 0.5 * (c.w + s.w);
-        if (d < margin) return true;
+function gridInsert(seg) {
+    grid.maxW = Math.max(grid.maxW, seg.w);
+    const p = seg.pts;
+    const half = seg.w / 2;
+    for (let k = 0; k + 3 < p.length; k += 2) {
+        const piece = {
+            seg,
+            x1: p[k], y1: p[k + 1], x2: p[k + 2], y2: p[k + 3],
+            minX: Math.min(p[k], p[k + 2]) - half,
+            minY: Math.min(p[k + 1], p[k + 3]) - half,
+            maxX: Math.max(p[k], p[k + 2]) + half,
+            maxY: Math.max(p[k + 1], p[k + 3]) + half,
+            stamp: 0
+        };
+        const cx0 = Math.floor(piece.minX / GRID_CELL), cx1 = Math.floor(piece.maxX / GRID_CELL);
+        const cy0 = Math.floor(piece.minY / GRID_CELL), cy1 = Math.floor(piece.maxY / GRID_CELL);
+        if ((cx1 - cx0 + 1) * (cy1 - cy0 + 1) > GRID_MAX_CELLS) {
+            grid.big.push(piece);
+            continue;
+        }
+        for (let cx = cx0; cx <= cx1; cx++) {
+            for (let cy = cy0; cy <= cy1; cy++) {
+                const key = cellKey(cx, cy);
+                const cell = grid.cells.get(key);
+                if (cell) cell.push(piece);
+                else grid.cells.set(key, [piece]);
+            }
+        }
     }
+}
 
+// Calls test(piece) for each stored piece whose box overlaps the query box,
+// each piece at most once. Returns true as soon as test returns true.
+function someNearbyPiece(minX, minY, maxX, maxY, test) {
+    const stamp = ++grid.stamp;
+    const visit = piece => {
+        if (piece.stamp === stamp) return false;
+        piece.stamp = stamp;
+        if (piece.maxX < minX || piece.minX > maxX || piece.maxY < minY || piece.minY > maxY) return false;
+        return test(piece);
+    };
+    for (const piece of grid.big) if (visit(piece)) return true;
+
+    const cx0 = Math.floor(minX / GRID_CELL), cx1 = Math.floor(maxX / GRID_CELL);
+    const cy0 = Math.floor(minY / GRID_CELL), cy1 = Math.floor(maxY / GRID_CELL);
+    if ((cx1 - cx0 + 1) * (cy1 - cy0 + 1) > grid.cells.size) {
+        // Huge query: scanning the occupied cells is cheaper than the box.
+        for (const cell of grid.cells.values()) {
+            for (const piece of cell) if (visit(piece)) return true;
+        }
+        return false;
+    }
+    for (let cx = cx0; cx <= cx1; cx++) {
+        for (let cy = cy0; cy <= cy1; cy++) {
+            const cell = grid.cells.get(cellKey(cx, cy));
+            if (!cell) continue;
+            for (const piece of cell) if (visit(piece)) return true;
+        }
+    }
     return false;
+}
+
+// True if branch c comes closer than the clearance to any grown branch other
+// than its parent (which it touches at the joint).
+function segmentTooClose(c, clearance = MIN_CLEARANCE) {
+    const reach = clearance + 0.5 * (c.w + grid.maxW);
+    const p = c.pts;
+    for (let k = 0; k + 3 < p.length; k += 2) {
+        const x1 = p[k], y1 = p[k + 1], x2 = p[k + 2], y2 = p[k + 3];
+        const hit = someNearbyPiece(
+            Math.min(x1, x2) - reach, Math.min(y1, y2) - reach,
+            Math.max(x1, x2) + reach, Math.max(y1, y2) + reach,
+            piece => piece.seg !== c.parent &&
+                segmentSegmentDistance(x1, y1, x2, y2, piece.x1, piece.y1, piece.x2, piece.y2) <
+                    clearance + 0.5 * (c.w + piece.seg.w)
+        );
+        if (hit) return true;
+    }
+    return false;
+}
+
+// Siblings share their start point, so near the joint they are always within
+// the clearance; that is not a clash. They clash only if they actually cross,
+// or if their outer halves come too close (a bent branch swinging into its
+// neighbour). Two straight siblings can only diverge, so they are skipped.
+function siblingsTooClose(a, b, clearance = MIN_CLEARANCE) {
+    if (!a.ctrl && !b.ctrl) return false;
+    const pa = clashPolyline(a), pb = clashPolyline(b);
+    const margin = clearance + 0.5 * (a.w + b.w);
+    const halfA = 2 * Math.floor((pa.length / 2 - 1) / 2);
+    const halfB = 2 * Math.floor((pb.length / 2 - 1) / 2);
+    for (let i = 0; i + 3 < pa.length; i += 2) {
+        for (let j = 0; j + 3 < pb.length; j += 2) {
+            if (i === 0 && j === 0) continue;   // both touch the joint
+            const d = segmentSegmentDistance(pa[i], pa[i + 1], pa[i + 2], pa[i + 3],
+                pb[j], pb[j + 1], pb[j + 2], pb[j + 3]);
+            if (d < 1e-6 || (i >= halfA && j >= halfB && d < margin)) return true;
+        }
+    }
+    return false;
+}
+
+// A straight branch split into MIN_ARC_PIECES pieces so it can be compared
+// half by half like an arc.
+function clashPolyline(seg) {
+    if (seg.ctrl) return seg.pts;
+    const pts = [];
+    for (let k = 0; k <= MIN_ARC_PIECES; k++) {
+        const t = k / MIN_ARC_PIECES;
+        pts.push(seg.x1 + (seg.x2 - seg.x1) * t, seg.y1 + (seg.y2 - seg.y1) * t);
+    }
+    return pts;
 }
 
 function segmentSegmentDistance(x1, y1, x2, y2, x3, y3, x4, y4) {
