@@ -526,9 +526,41 @@ function unlockCurvature() {
   rebuildTree('', []);
   textInput.value(typedText);
   setCurvatureVisible(true);
-  showMessage('Curvature encoding unlocked.');
+  showMessage('');
+  celebrateUnlock();
   resizeTextInput();
   curveInput.elt.focus({ preventScroll: true });
+}
+
+// Deliberately over the top.
+function celebrateUnlock() {
+  document.querySelectorAll('.unlock-party, .confetti-layer').forEach(el => el.remove());
+  const banner = createDiv(
+      '<span class="party-emoji">🦄</span> <span class="party-text">✨ CURVATURE ENCODING UNLOCKED ✨</span> <span class="party-emoji">🌈</span>')
+      .class('unlock-party');
+  banner.parent(inputMessage.elt.parentElement);
+  banner.attribute('role', 'status');
+
+  const layer = document.createElement('div');
+  layer.className = 'confetti-layer';
+  const emojis = ['✨', '🌈', '🦄', '💖', '⭐', '🎉', '💫', '🌸', '🍭', '🔮'];
+  for (let i = 0; i < 60; i++) {
+    const bit = document.createElement('span');
+    bit.className = 'confetti';
+    bit.textContent = emojis[i % emojis.length];
+    bit.style.left = `${Math.random() * 100}vw`;
+    bit.style.fontSize = `${16 + Math.random() * 24}px`;
+    bit.style.animationDelay = `${Math.random() * 1.2}s`;
+    bit.style.animationDuration = `${2 + Math.random() * 2}s`;
+    bit.style.setProperty('--drift', `${(Math.random() - 0.5) * 300}px`);
+    bit.style.setProperty('--spin', `${(Math.random() - 0.5) * 1440}deg`);
+    layer.appendChild(bit);
+  }
+  document.body.appendChild(layer);
+
+  setTimeout(() => layer.remove(), 4500);
+  setTimeout(() => banner.addClass('leaving'), 4500);
+  setTimeout(() => banner.remove(), 5200);
 }
 
 function showMessage(text) {

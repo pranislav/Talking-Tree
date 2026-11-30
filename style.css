@@ -247,3 +247,110 @@ input[type="number"]::-webkit-outer-spin-button {
 .curve-status:empty {
   display: none;
 }
+
+/* Curvature unlock celebration: intentionally cringe. */
+.unlock-party {
+  --rainbow: linear-gradient(90deg, #ff004c, #ff9a00, #ffe600, #2bff88, #00c8ff, #a24bff, #ff00d4, #ff004c);
+  position: absolute;
+  top: 8px;
+  left: 50%;
+  z-index: 2;
+  width: max-content;
+  max-width: calc(100% - 16px);
+  padding: 8px 18px;
+  border: 3px solid transparent;
+  border-radius: 999px;
+  /* White fill inside a sliding rainbow border. */
+  background: linear-gradient(#fff, #fff) padding-box, var(--rainbow) border-box;
+  background-size: 100% 100%, 300% 100%;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  text-align: center;
+  pointer-events: none;
+  animation:
+    party-pop 0.7s cubic-bezier(0.2, 1.8, 0.4, 1) both,
+    party-wobble 0.9s ease-in-out 0.7s infinite,
+    party-border 1.5s linear infinite,
+    party-glow 0.8s ease-in-out infinite alternate;
+}
+
+.party-text {
+  background: var(--rainbow);
+  background-size: 300% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: party-text 1s linear infinite;
+}
+
+.unlock-party.leaving {
+  animation: party-exit 0.7s ease-in forwards;
+}
+
+.party-emoji {
+  display: inline-block;
+  color: initial;
+  -webkit-text-fill-color: initial;
+  animation: party-spin 0.8s linear infinite;
+}
+
+.confetti-layer {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 10;
+}
+
+.confetti {
+  position: absolute;
+  top: -50px;
+  animation: confetti-fall linear both;
+}
+
+@keyframes party-pop {
+  0%   { transform: translateX(-50%) scale(0) rotate(-540deg); opacity: 0; }
+  100% { transform: translateX(-50%) scale(1) rotate(0); opacity: 1; }
+}
+
+@keyframes party-wobble {
+  0%, 100% { transform: translateX(-50%) rotate(-4deg) scale(1); }
+  25%      { transform: translateX(-50%) rotate(4deg) scale(1.12); }
+  50%      { transform: translateX(-50%) rotate(-3deg) scale(0.95); }
+  75%      { transform: translateX(-50%) rotate(3deg) scale(1.08); }
+}
+
+@keyframes party-border {
+  to { background-position: 0 0, 300% 0; }
+}
+
+@keyframes party-text {
+  to { background-position: 300% 0; }
+}
+
+@keyframes party-glow {
+  from { box-shadow: 0 0 10px #ff00d4, 0 0 20px #00c8ff, 0 0 30px #ffe600; }
+  to   { box-shadow: 0 0 20px #2bff88, 0 0 40px #a24bff, 0 0 60px #ff9a00; }
+}
+
+@keyframes party-exit {
+  from { transform: translateX(-50%) scale(1) rotate(0); opacity: 1; }
+  to   { transform: translateX(-50%) translateY(-80px) scale(0.2) rotate(720deg); opacity: 0; }
+}
+
+@keyframes party-spin {
+  to { transform: rotate(360deg); }
+}
+
+@keyframes confetti-fall {
+  0%   { transform: translate(0, 0) rotate(0); opacity: 1; }
+  100% { transform: translate(var(--drift), 110vh) rotate(var(--spin)); opacity: 0.7; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .unlock-party, .unlock-party.leaving, .party-emoji, .party-text {
+    animation: none;
+    transform: translateX(-50%);
+  }
+  .confetti-layer { display: none; }
+}
