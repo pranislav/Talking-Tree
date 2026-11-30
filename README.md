@@ -24,6 +24,7 @@ For example, the provided `drawing.png` encodes the sentence:
   - Width decay
   - Minimum branch length and width
 - **Regrow switch:** Optionally apply parameter changes to the whole tree instead of only to newly typed characters.
+- **Allow clashes:** Optionally let branches overlap instead of skipping tips that would clash (see [Clash Detection](#clash-detection)).
 - **Adjustable controls:** Use sliders or number fields. Decimal fields accept either a dot or comma, and out-of-range values are clamped to the allowed limits.
 - **Responsive layout:** On phones, the tree and text field appear above the save and parameter controls. The canvas keeps its proportions and fits the screen width.
 - **Adaptive view:** The tree scales to fit while keeping its trunk centered and near the bottom of the canvas.
@@ -63,6 +64,8 @@ You won't find a field for it on the page, and that is on purpose: a hidden mess
 ## Clash Detection
 
 A new branch is not grown if it would come closer than a small clearance to an existing branch (other than its parent). In that case the tip stops growing and the symbol moves on to the next tip. Branches are stored as short polyline pieces in a spatial grid, so each new branch is compared only with pieces close to it, which keeps regrowing large trees fast. Sibling branches share their starting point, so they only clash if they cross or their outer halves come too close.
+
+Turn on **Allow clashes** to switch this off: every symbol then grows on the next tip, even if its branches cross or overlap others. The tree is regrown whenever the switch changes. Turning clashes back off is rejected if the branching text would no longer fit.
 
 ---
 

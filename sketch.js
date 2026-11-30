@@ -71,6 +71,8 @@ const CURVATURE_PASSWORD = 'KURVA';
 let grid;
 let regrowOnChange = false;
 let regrowCheckbox;
+let allowClashes = false;
+let clashCheckbox;
 
 let MIN_LEN = 12.0;
 let MIN_W = 0.6;
@@ -348,6 +350,14 @@ function makeControls() {
     regrowCheckbox = createCheckbox(' Regrow whole tree on parameter change', false).parent(regrowRow);
     regrowCheckbox.changed(() => { regrowOnChange = regrowCheckbox.checked(); });
 
+    // Clash checks decide which tip each symbol lands on, so toggling them
+    // always regrows the whole tree.
+    const clashRow = createDiv().class('regrow-row').parent(controls);
+    clashCheckbox = createCheckbox(' Allow clashes', false).parent(clashRow);
+    clashCheckbox.changed(() => {
+        if (!setAllowClashes(clashCheckbox.checked())) clashCheckbox.checked(allowClashes);
+    });
+
     // `toSlider` converts the stored parameter back to slider units.
     const param = (label, min, max, step, key, toSlider, fromSlider) =>
         makeControl(label, min, max, step, toSlider(captureParameters()[key]),
@@ -513,6 +523,23 @@ function applyParameter(key, value) {
   return previous[key];
 }
 
+// Regrow the tree with clash checks on or off. Turning them back on can make
+// the branching text no longer fit; then the change is rejected.
+function setAllowClashes(allowed) {
+  if (allowed === allowClashes) return true;
+  allowClashes = allowed;
+  if (!typedText) return true;
+  rebuildTree(typedText, characterSettings);
+  if (symbolQueue.length === 0) {
+    showMessage('');
+    return true;
+  }
+  allowClashes = !allowed;
+  rebuildTree(typedText, characterSettings);
+  showMessage('Clashes cannot be turned off: the branching text would no longer fit.');
+  return false;
+}
+
 function setCurvatureVisible(visible) {
   for (const el of [curveInput, curveStatus, curvatureControl]) {
     if (el) el.elt.style.display = visible ? '' : 'none';
@@ -666,7 +693,7 @@ function expandNextTip(symbol) {
     const children = encodeChildren(symbol, b);
 
     // --- PROXIMITY CHECK (atomic) ---
-    for (let k = 0; k < children.length; k++) {
+    for (let k = 0; k < children.length && !allowClashes; k++) {
         const c = children[k];
         let clash = segmentTooClose(c);
         for (let j = 0; j < k && !clash; j++) clash = siblingsTooClose(c, children[j]);
