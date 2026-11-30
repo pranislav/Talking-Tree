@@ -42,7 +42,6 @@ let symbolQueue = [];
 let typedText = "";
 let history = [];
 let characterSettings = [];
-let textDisplay;
 let inputMessage;
 let ui;
 let controls;
@@ -103,9 +102,6 @@ function setup() {
     stroke(0);
     noFill();
     resetTree();
-    textDisplay = createDiv('');
-    textDisplay.style('font-family', 'monospace');
-    textDisplay.style('margin', '8px');
 
     ui = createDiv().class('app-layout').style('display', 'flex');
     sidePanel = createDiv().parent(ui).class('side-panel');

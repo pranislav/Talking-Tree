@@ -136,13 +136,20 @@ input[type="number"]::-webkit-outer-spin-button {
     flex-wrap: nowrap;
   }
 
+  /* The side bar and the tree view scroll independently of each other. */
   .side-panel {
     flex: 0 0 320px;
+    max-height: 100%;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding-right: 8px;
   }
 
   .tree-panel {
     flex: 1 1 0;
     max-width: none;
+    max-height: 100%;
+    overflow-y: auto;
     align-items: center;
   }
 }
@@ -152,12 +159,37 @@ input[type="number"]::-webkit-outer-spin-button {
     padding: 8px;
   }
 
+  /* The canvas stays pinned to the top while the text fields and the
+     controls scroll underneath it, so parameter changes are visible live.
+     The tree panel is dissolved so its children are laid out (and the
+     canvas stays sticky) within the whole layout, not just the panel. */
+  .app-layout {
+    row-gap: 8px;
+  }
+
   .tree-panel {
+    display: contents !important;
+  }
+
+  .tree-panel > * {
     order: 1;
-    flex-basis: 100%;
+    flex: 0 0 100%;
     width: 100%;
     max-width: 100%;
     min-width: 0;
+  }
+
+  .tree-panel > .canvas-wrap {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    /* Cover the body padding too, so nothing shows beside the canvas. */
+    flex-basis: calc(100% + 16px);
+    max-width: none;
+    margin: -8px -8px 0;
+    padding: 8px 8px 4px;
+    background: #fff;
+    box-shadow: 0 6px 6px -6px rgba(0, 0, 0, 0.3);
   }
 
   .side-panel {
