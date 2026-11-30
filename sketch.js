@@ -2,11 +2,35 @@
 // type letters/digits/spaces to grow the tree
 // . = left+straight, - = right+straight, | = all three
 // BFS queue: expands one tip per symbol (dot/dash/bar) (left→right)
-// A second text is encoded into branch curvature, one symbol per branch in
-// growth order: . = bends left, - = bends right, | = straight.
-// A bent branch is a circular arc; its children continue from the arc's end
-// tangent, so curvature changes the geometry and the tree is regrown
-// ("rebranched") whenever the curvature text or amount changes.
+//
+// --- Curvature encoding (hidden layer) ---
+// Hidden until unlocked: type the password (CURVATURE_PASSWORD) into the
+// branching text field and press Enter. The password text is cleared and a
+// curvature text field, its status line and a Curvature slider appear.
+//
+// The second text is translated into Morse code the same way as the first
+// one: each letter ends with a bar (|) and each space adds one. Its symbols
+// are then assigned to the branches in the order they grew (level by level,
+// left to right), skipping the trunk:
+//   . = branch bends to the left
+//   - = branch bends to the right
+//   | = straight branch
+//
+// A bent branch is a circular arc, and the branches growing from its tip
+// continue smoothly from the direction the tip points in: that direction
+// becomes their middle (straight) direction. Bends therefore add up along the
+// tree and change where later branches grow, so whenever the curvature text
+// or the curvature amount changes, the whole tree is regrown ("rebranched").
+// If the branching text would no longer fit, the change is rejected. Small
+// curvature values leave the most room.
+//
+// Curvature parameter: 0-0.5, default 0.05. How far a bent branch bows out,
+// as a fraction of its length (the arc's sagitta relative to its chord; 0.5
+// is a half circle). It always applies to the whole tree.
+//
+// The tree needs at least as many branches as the second text has symbols;
+// the status line below the text fields shows how many are used or still
+// missing.
 
 let branchAngle = 40;
 let lenDecay = 0.7;
@@ -41,6 +65,9 @@ let curveStatus;
 let curveSymbols = [];
 let curveText = "";
 let curvature = 0.05;
+let curvatureControl;
+let curvatureUnlocked = false;
+const CURVATURE_PASSWORD = 'KURVA';
 let grid;
 let regrowOnChange = false;
 let regrowCheckbox;
@@ -128,6 +155,12 @@ function setup() {
     curveInput.style('font-size', '18px');
     curveInput.style('width', '100%');
     curveStatus = createDiv('').parent(treePanel).class('curve-status');
+    setCurvatureVisible(false);
+    textInput.elt.addEventListener('keydown', event => {
+        if (event.key !== 'Enter') return;
+        event.preventDefault();
+        if (!curvatureUnlocked && typedText.trim() === CURVATURE_PASSWORD) unlockCurvature();
+    });
     curveInput.input(() => {
         const inputElement = curveInput.elt;
         const selectionStart = inputElement.selectionStart;
@@ -335,7 +368,7 @@ function makeControls() {
 
     // Curvature applies to the whole tree at once, so changing it regrows the
     // tree; a value that would make the branching text not fit is rejected.
-    makeControl('Curvature', 0, 0.5, 0.01, curvature, v => {
+    curvatureControl = makeControl('Curvature', 0, 0.5, 0.01, curvature, v => {
         if (applyCurvature(curveSymbols, v)) return v;
         showMessage('This curvature would make the branching text no longer fit.');
         return curvature;
@@ -478,6 +511,24 @@ function applyParameter(key, value) {
   rebuildTree(typedText, previousSettings);
   showMessage('This value would make the branching text no longer fit.');
   return previous[key];
+}
+
+function setCurvatureVisible(visible) {
+  for (const el of [curveInput, curveStatus, curvatureControl]) {
+    if (el) el.elt.style.display = visible ? '' : 'none';
+  }
+}
+
+// The password itself is not meant to stay in the tree: clear the branching
+// text and reveal the curvature field and slider.
+function unlockCurvature() {
+  curvatureUnlocked = true;
+  rebuildTree('', []);
+  textInput.value(typedText);
+  setCurvatureVisible(true);
+  showMessage('Curvature encoding unlocked.');
+  resizeTextInput();
+  curveInput.elt.focus({ preventScroll: true });
 }
 
 function showMessage(text) {
