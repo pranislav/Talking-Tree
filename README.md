@@ -34,7 +34,7 @@ For example, the provided `drawing.png` encodes the sentence:
 
 ## How to Use
 
-1. Open `index.html` in a web browser or visit [the hosted app](https://pranislav.github.io/morse_tree).
+1. Open `index.html` in a web browser or visit [the hosted app](https://pranislav.github.io/Talking-Tree).
 2. Type letters, digits, and spaces in the branching text field. Spaces add a bar (`|`) to the tree. Typing anywhere outside a text field also goes to this field.
 3. Edit the text directly; deleting a character rebuilds the tree from the remaining text.
 4. Adjust the tree using the sliders or number fields.
